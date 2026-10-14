@@ -29,8 +29,8 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['confirm_booking'])) {
     $check_result = $conn->query($check_sql);
     
     if ($check_result->num_rows == 0) {
-        $insert_sql = "INSERT INTO bookings (CustomerID, CarID, Start_Date, End_Date, Total_Days, Total_Price, Booking_Status) 
-                       VALUES ('$customerID', '{$booking['carID']}', '{$booking['start_date']}', '{$booking['end_date']}', '{$booking['total_days']}', '{$booking['total_price']}', 'Pending')";
+        $insert_sql = "INSERT INTO bookings (CustomerID, CarID, Start_Date, End_Date, Total_Days, Total_Price, Booking_Status, Payment_Status) 
+               VALUES ('$customerID', '{$booking['carID']}', '{$booking['start_date']}', '{$booking['end_date']}', '{$booking['total_days']}', '{$booking['total_price']}', 'Pending', 'Unpaid')";
         
         if ($conn->query($insert_sql) === TRUE) {
             $bookingID = $conn->insert_id;

@@ -10,11 +10,13 @@ if (!isset($_SESSION['CustomerID'])) {
 
 $customerID = $_SESSION['CustomerID'];
 
-// Get user's bookings
-$sql = "SELECT b.*, c.Brand, c.Model, c.Car_Type, c.Price_Per_Day 
-        FROM bookings b 
-        JOIN cars c ON b.CarID = c.CarID 
-        WHERE b.CustomerID = $customerID 
+// Get user's bookings + total paid amount per booking
+$sql = "SELECT b.*, c.Brand, c.Model, c.Car_Type, c.Price_Per_Day,
+               IFNULL((SELECT SUM(p.Amount) FROM payments p
+                       WHERE p.BookingID = b.BookingID AND p.Payment_Status = 'Paid'), 0) AS Paid_Amount
+        FROM bookings b
+        JOIN cars c ON b.CarID = c.CarID
+        WHERE b.CustomerID = $customerID
         ORDER BY b.Booking_Date DESC";
 $bookings = $conn->query($sql);
 
@@ -35,7 +37,7 @@ $completed_bookings = $conn->query("SELECT COUNT(*) FROM bookings WHERE Customer
             <h1>Dashboard</h1>
             <p>Welcome back, <strong><?php echo $_SESSION['C_Name']; ?></strong>!</p>
         </div>
-        
+
     </div>
 
     <!-- Stats Cards -->
@@ -52,7 +54,7 @@ $completed_bookings = $conn->query("SELECT COUNT(*) FROM bookings WHERE Customer
             <div class="number"><?php echo $completed_bookings; ?></div>
             <div class="label">Completed</div>
         </div>
-        
+
     </div>
 
     <!-- Profile Section -->
@@ -94,11 +96,15 @@ $completed_bookings = $conn->query("SELECT COUNT(*) FROM bookings WHERE Customer
                         <th>Return Date</th>
                         <th>Total Price</th>
                         <th>Status</th>
+                        <th>Payment</th>
                         <th>Action</th>
                     </tr>
                 </thead>
                 <tbody>
                     <?php while ($row = $bookings->fetch_assoc()): ?>
+                        <?php
+                        $balance = $row['Total_Price'] - $row['Paid_Amount'];
+                        ?>
                         <tr>
                             <td>#<?php echo $row['BookingID']; ?></td>
                             <td><?php echo $row['Brand'] . ' ' . $row['Model']; ?></td>
@@ -118,7 +124,35 @@ $completed_bookings = $conn->query("SELECT COUNT(*) FROM bookings WHERE Customer
                                 </span>
                             </td>
                             <td>
+                                <?php if ($balance <= 0): ?>
+                                    <span class="status-badge status-completed">Fully Paid</span>
+                                <?php elseif ($row['Payment_Status'] === 'Paid'): ?>
+                                    <span class="status-badge status-confirmed">Advance Paid</span>
+                                    <div style="font-size:11px; color:#92400e; margin-top:4px; font-weight:600;">
+                                        NPR <?php echo number_format($balance); ?> due at pickup
+                                    </div>
+                                <?php else: ?>
+                                    <span class="status-badge status-pending">Unpaid</span>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <?php if ($row['Booking_Status'] === 'Pending' && (($row['Payment_Status'] ?? 'Unpaid') !== 'Paid')): ?>
+                                    <a href="payment.php?bookingID=<?php echo $row['BookingID']; ?>" class="btn btn-small btn-primary">Pay Now</a>
+                                <?php endif; ?>
                                 <a href="invoice.php?id=<?php echo $row['BookingID']; ?>" class="btn btn-small btn-primary">Invoice</a>
+                                <?php if (in_array($row['Booking_Status'], ['Pending', 'Confirmed'])): ?>
+                                    <a href="cancel_booking.php?bookingID=<?php echo $row['BookingID']; ?>"
+                                        class="btn btn-small"
+                                        style="background:#dc2626; margin-left:4px;"
+                                        onclick="return confirm('Cancel booking #<?php echo $row['BookingID']; ?>?')">
+                                         Cancel
+                                                </a>
+                                <?php endif; ?>
+                                <?php if (isset($_GET['msg'])): ?>
+    <div style="background:#dcfce7; color:#166534; padding:10px 15px; border-radius:5px; margin-bottom:15px;">
+        <?php echo htmlspecialchars($_GET['msg']); ?>
+    </div>
+<?php endif; ?>
                             </td>
                         </tr>
                     <?php endwhile; ?>

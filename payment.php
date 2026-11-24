@@ -3,26 +3,21 @@ session_start();
 include 'includes/header.php';
 include 'config/db_connect.php';
 
-
-// Step 1: Check if user is logged in
 if (!isset($_SESSION['CustomerID'])) {
     header("Location: login.php");
     exit();
 }
 
-// Step 2: Get booking ID from URL
 $bookingID = isset($_GET['bookingID']) ? intval($_GET['bookingID']) : 0;
-
 if ($bookingID == 0) {
     header("Location: index.php");
     exit();
 }
 
-// Step 3: Get booking details
-$sql = "SELECT b.*, c.Brand, c.Model, c.Car_Type, c.Price_Per_Day, cust.C_Name, cust.C_Email, cust.C_Phone 
-        FROM bookings b 
-        JOIN cars c ON b.CarID = c.CarID 
-        JOIN customers cust ON b.CustomerID = cust.CustomerID 
+$sql = "SELECT b.*, c.Brand, c.Model, c.Car_Type, c.Price_Per_Day, cust.C_Name, cust.C_Email, cust.C_Phone
+        FROM bookings b
+        JOIN cars c ON b.CarID = c.CarID
+        JOIN customers cust ON b.CustomerID = cust.CustomerID
         WHERE b.BookingID = $bookingID AND b.CustomerID = " . $_SESSION['CustomerID'];
 $result = $conn->query($sql);
 
@@ -32,294 +27,231 @@ if ($result->num_rows == 0) {
 }
 
 $booking = $result->fetch_assoc();
+$advance_amount = $booking['Total_Price'] * 0.2;
 
-// Step 4: Process payment
+if (($booking['Payment_Status'] ?? 'Unpaid') === 'Paid') {
+    header("Location: payment_success.php?bookingID=$bookingID");
+    exit();
+}
+
+$error = '';
+
 if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['make_payment'])) {
-    $payment_method = $_POST['payment_method'];
-    $advance_amount = $booking['Total_Price'] * 0.2;
-    
-    // Step 5: Insert payment record
-    $pay_sql = "INSERT INTO payments (BookingID, Amount, Payment_Type, Payment_Method, Payment_Status) 
-                VALUES ('$bookingID', '$advance_amount', 'Advance', '$payment_method', 'Paid')";
-    
-    if ($conn->query($pay_sql) === TRUE) {
-        // Step 6: Update booking status
-        $update_sql = "UPDATE bookings SET Booking_Status = 'Confirmed' WHERE BookingID = $bookingID";
-        $conn->query($update_sql);
-        
-        // Step 7: Store booking ID in session for invoice
-        $_SESSION['booking_id'] = $bookingID;
-        
-        // Step 8: Redirect to success
-        header("Location: payment_success.php?bookingID=$bookingID");
+    require_once __DIR__ . '/config/stripe.php';
+
+    try {
+        $amount_in_paisa = (int) round($advance_amount * 100);
+        $base = 'http://' . $_SERVER['HTTP_HOST'] . rtrim(dirname($_SERVER['PHP_SELF']), '/');
+
+        $session = $stripe->checkout->sessions->create([
+            'mode' => 'payment',
+            'line_items' => [[
+                'price_data' => [
+                    'currency' => 'npr',
+                    'product_data' => [
+                        'name'        => 'Advance Payment - Booking #' . $bookingID,
+                        'description' => $booking['Brand'] . ' ' . $booking['Model'],
+                    ],
+                    'unit_amount' => $amount_in_paisa,
+                ],
+                'quantity' => 1,
+            ]],
+            'customer_email' => $booking['C_Email'],
+            'success_url' => $base . '/payment_success.php?bookingID=' . $bookingID . '&session_id={CHECKOUT_SESSION_ID}',
+            'cancel_url'  => $base . '/payment.php?bookingID=' . $bookingID . '&cancelled=1',
+            'metadata' => [
+                'booking_id'  => $bookingID,
+                'customer_id' => $_SESSION['CustomerID'],
+            ],
+        ]);
+
+        $sess_id = $conn->real_escape_string($session->id);
+        $conn->query("UPDATE bookings SET Stripe_Session_ID = '$sess_id', Payment_Status = 'Unpaid' WHERE BookingID = $bookingID");
+        $conn->query("INSERT INTO payments (BookingID, Amount, Payment_Type, Payment_Method, Payment_Status, Stripe_Session_ID)
+                      VALUES ($bookingID, $advance_amount, 'Advance', 'Stripe', 'Pending', '$sess_id')");
+
+        header('Location: ' . $session->url, true, 303);
         exit();
-    } else {
-        $error = "Payment failed. Please try again.";
+
+    } catch (\Stripe\Exception\ApiErrorException $e) {
+        $error = "Stripe error: " . $e->getMessage();
     }
 }
 ?>
 
-<div class="container">
-    <div class="payment-container">
-        <h1>Payment</h1>
-        
-        <?php if (isset($error)): ?>
-            <div class="alert alert-danger"><?php echo $error; ?></div>
-        <?php endif; ?>
-        
-        <div class="payment-layout">
-            <!-- Left: Booking Details -->
-            <div class="payment-details">
-                <h3>Booking Details</h3>
-                <div class="detail-item">
-                    <span class="label">Booking ID:</span>
-                    <span class="value">#<?php echo $bookingID; ?></span>
-                </div>
-                <div class="detail-item">
-                    <span class="label">Car:</span>
-                    <span class="value"><?php echo $booking['Brand'] . ' ' . $booking['Model']; ?></span>
-                </div>
-                <div class="detail-item">
-                    <span class="label">Customer:</span>
-                    <span class="value"><?php echo $booking['C_Name']; ?></span>
-                </div>
-                <div class="detail-item">
-                    <span class="label">Dates:</span>
-                    <span class="value"><?php echo date('M d', strtotime($booking['Start_Date'])); ?> - <?php echo date('M d, Y', strtotime($booking['End_Date'])); ?></span>
-                </div>
-                
-                <h3 style="margin-top: 20px;">Payment Summary</h3>
-                <div class="detail-item">
-                    <span class="label">Total Amount:</span>
-                    <span class="value">NPR <?php echo number_format($booking['Total_Price']); ?></span>
-                </div>
-                <div class="detail-item">
-                    <span class="label">Advance (20%):</span>
-                    <span class="value">NPR <?php echo number_format($booking['Total_Price'] * 0.2); ?></span>
-                </div>
-                <div class="detail-item total">
-                    <span class="label">Amount to Pay:</span>
-                    <span class="value">NPR <?php echo number_format($booking['Total_Price'] * 0.2); ?></span>
-                </div>
-            </div>
-            
-            <!-- Right: Payment Form -->
-            <div class="payment-form">
-                <h3>Make Payment</h3>
-                <p class="payment-note"> This is a mock payment for demonstration</p>
-                
-                <form method="POST">
-                    <div class="form-group">
-                        <label>Payment Method</label>
-                        <select name="payment_method" required>
-                            <option value="">Select payment method</option>
-                            <option value="eSewa">eSewa</option>
-                            <option value="Cash">Cash (Pay at pickup)</option>
-                            <option value="Bank Transfer">Bank Transfer</option>
-                            <option value="Khalti">Khalti</option>
-                        </select>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label>Card Number (Mock)</label>
-                        <input type="text" placeholder="4242 4242 4242 4242">
-                    </div>
-                    
-                    <div class="form-row">
-                        <div class="form-group half">
-                            <label>Expiry (Mock)</label>
-                            <input type="text" placeholder="MM/YY">
-                        </div>
-                        <div class="form-group half">
-                            <label>CVV (Mock)</label>
-                            <input type="text" placeholder="123">
-                        </div>
-                    </div>
-                    
-                    <button type="submit" name="make_payment" class="btn btn-primary btn-large">
-                         Pay NPR <?php echo number_format($booking['Total_Price'] * 0.2); ?>
-                    </button>
-                </form>
-                
-                <p class="secure-note"> Your payment is secure and encrypted</p>
+<div class="payment-page">
+
+    <h1>Payment</h1>
+
+    <?php if (isset($_GET['cancelled'])): ?>
+        <div class="msg msg-error">Payment was cancelled. You can try again.</div>
+    <?php endif; ?>
+
+    <?php if (!empty($error)): ?>
+        <div class="msg msg-error"><?php echo htmlspecialchars($error); ?></div>
+    <?php endif; ?>
+
+    <div class="payment-box">
+
+        <!-- Left: Booking Details -->
+        <div class="box-left">
+            <h3>Booking Details</h3>
+
+            <p><b>Booking ID:</b> #<?php echo $bookingID; ?></p>
+            <p><b>Customer:</b> <?php echo htmlspecialchars($booking['C_Name']); ?></p>
+            <p><b>Car:</b> <?php echo $booking['Brand'] . ' ' . $booking['Model']; ?></p>
+            <p><b>Type:</b> <?php echo $booking['Car_Type']; ?></p>
+            <p><b>Pickup:</b> <?php echo date('M d, Y', strtotime($booking['Start_Date'])); ?></p>
+            <p><b>Return:</b> <?php echo date('M d, Y', strtotime($booking['End_Date'])); ?></p>
+            <p><b>Total Days:</b> <?php echo $booking['Total_Days']; ?></p>
+
+            <hr>
+
+            <p><b>Total Price:</b> NPR <?php echo number_format($booking['Total_Price']); ?></p>
+            <p><b>Advance (20%):</b> NPR <?php echo number_format($advance_amount); ?></p>
+            <p class="amount-line"><b>Amount to Pay:</b> NPR <?php echo number_format($advance_amount); ?></p>
+        </div>
+
+        <!-- Right: Payment Form -->
+        <div class="box-right">
+            <h3>Pay with Stripe</h3>
+            <p>You will be redirected to Stripe's secure checkout page.</p>
+
+            <form method="POST">
+                <button type="submit" name="make_payment" class="pay-btn">
+                    Pay NPR <?php echo number_format($advance_amount); ?> with Stripe
+                </button>
+            </form>
+
+            <div class="test-info">
+                <b>Test Card:</b><br>
+                Card: 4242 4242 4242 4242<br>
+                Expiry: any future date<br>
+                CVC: any 3 digits<br>
+                ZIP: any
             </div>
         </div>
+
     </div>
+
+    <p class="back-link"><a href="dashboard.php">&larr; Back to Dashboard</a></p>
+
 </div>
 
 <style>
-.payment-container {
-    max-width: 1000px;
-    margin: 0 auto;
-    padding: 20px 0;
+.payment-page {
+    max-width: 900px;
+    margin: 30px auto;
+    padding: 0 15px;
 }
-.payment-container h1 {
+
+.payment-page h1 {
     text-align: center;
-    margin-bottom: 25px;
-    font-size: 28px;
-}
-.payment-layout {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 30px;
-}
-.payment-details,
-.payment-form {
-    background: white;
-    padding: 25px 30px;
-    border-radius: 12px;
-    box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
-    border: 1px solid #e2e8f0;
-}
-body.dark-mode .payment-details,
-body.dark-mode .payment-form {
-    background: #1e293b;
-    border-color: #334155;
-}
-.payment-details h3,
-.payment-form h3 {
-    margin-bottom: 15px;
-    padding-bottom: 10px;
-    border-bottom: 2px solid #e2e8f0;
-}
-body.dark-mode .payment-details h3,
-body.dark-mode .payment-form h3 {
-    border-bottom-color: #334155;
-}
-.detail-item {
-    display: flex;
-    justify-content: space-between;
-    padding: 8px 0;
-    border-bottom: 1px solid #e2e8f0;
-}
-body.dark-mode .detail-item {
-    border-bottom-color: #334155;
-}
-.detail-item .label {
-    color: #64748b;
-    font-weight: 500;
-}
-body.dark-mode .detail-item .label {
-    color: #94a3b8;
-}
-.detail-item .value {
-    font-weight: 600;
-}
-body.dark-mode .detail-item .value {
-    color: white;
-}
-.detail-item.total {
-    border-bottom: 2px solid var(--primary);
-    padding: 15px 0;
-    font-size: 18px;
-}
-.detail-item.total .label {
-    color: #1e293b;
-    font-weight: 600;
-}
-body.dark-mode .detail-item.total .label {
-    color: white;
-}
-.detail-item.total .value {
-    color: var(--primary);
-    font-weight: 700;
-}
-.payment-note {
-    color: #64748b;
-    font-size: 14px;
+    color: #333;
     margin-bottom: 20px;
-    background: #f8fafc;
-    padding: 10px 15px;
-    border-radius: 8px;
-    border-left: 4px solid var(--primary);
 }
-body.dark-mode .payment-note {
-    background: #334155;
-    color: #94a3b8;
-}
-.payment-form .form-group {
-    margin-bottom: 15px;
-}
-.payment-form .form-group label {
-    display: block;
-    font-weight: 600;
-    font-size: 14px;
-    margin-bottom: 5px;
-    color: #334155;
-}
-body.dark-mode .payment-form .form-group label {
-    color: #cbd5e1;
-}
-.payment-form .form-group input,
-.payment-form .form-group select {
-    width: 100%;
-    padding: 10px 14px;
-    border: 2px solid #e2e8f0;
-    border-radius: 8px;
-    font-size: 14px;
-    background: white;
-    transition: all 0.3s;
-}
-body.dark-mode .payment-form .form-group input,
-body.dark-mode .payment-form .form-group select {
-    background: #334155;
-    border-color: #475569;
-    color: white;
-}
-.payment-form .form-group input:focus,
-.payment-form .form-group select:focus {
-    border-color: var(--primary);
-    outline: none;
-    box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.15);
-}
-.form-row {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 15px;
-}
-.btn-large {
-    padding: 14px 20px;
-    font-size: 18px;
-    width: 100%;
-    margin-top: 10px;
-    background: var(--primary);
-    color: white;
-    border: none;
-    border-radius: 8px;
-    cursor: pointer;
-    font-weight: 700;
-    transition: all 0.3s;
-}
-.btn-large:hover {
-    background: var(--primary);
-    transform: translateY(-2px);
-    box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
-}
-.secure-note {
-    text-align: center;
-    margin-top: 15px;
-    color: #64748b;
-    font-size: 14px;
-}
-body.dark-mode .secure-note {
-    color: #94a3b8;
-}
-.alert {
+
+.msg {
     padding: 12px 15px;
-    border-radius: 8px;
+    border-radius: 5px;
     margin-bottom: 15px;
 }
-.alert-danger {
+
+.msg-error {
     background: #fee2e2;
     color: #991b1b;
     border: 1px solid #fca5a5;
 }
-body.dark-mode .alert-danger {
-    background: #7f1d1d;
-    color: #fca5a5;
-    border-color: #991b1b;
+
+.payment-box {
+    display: flex;
+    gap: 20px;
+    flex-wrap: wrap;
 }
 
+.box-left,
+.box-right {
+    background: #fff;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    padding: 20px;
+    flex: 1;
+    min-width: 280px;
+}
+
+.box-left h3,
+.box-right h3 {
+    margin-top: 0;
+    margin-bottom: 15px;
+    color: #245481;
+    border-bottom: 1px solid #eee;
+    padding-bottom: 10px;
+}
+
+.box-left p {
+    margin: 8px 0;
+    font-size: 14px;
+    color: #333;
+}
+
+.box-left hr {
+    border: none;
+    border-top: 1px solid #eee;
+    margin: 15px 0;
+}
+
+.amount-line {
+    font-size: 16px;
+    color: #245481;
+}
+
+.box-right p {
+    font-size: 14px;
+    color: #666;
+    margin-bottom: 15px;
+}
+
+.pay-btn {
+    width: 100%;
+    padding: 14px;
+    background: #245481;
+    color: #fff;
+    border: none;
+    border-radius: 5px;
+    font-size: 15px;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.pay-btn:hover {
+    background: #1e3a5f;
+}
+
+.test-info {
+    margin-top: 20px;
+    padding: 12px;
+    background: #f5f5f5;
+    border: 1px dashed #ccc;
+    border-radius: 5px;
+    font-size: 13px;
+    color: #555;
+    line-height: 1.6;
+}
+
+.back-link {
+    text-align: center;
+    margin-top: 20px;
+}
+
+.back-link a {
+    color: #245481;
+    text-decoration: none;
+    font-size: 14px;
+}
+
+.back-link a:hover {
+    text-decoration: underline;
+}
 </style>
 
 <?php include 'includes/footer.php'; ?>

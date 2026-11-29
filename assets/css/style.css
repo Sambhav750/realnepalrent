@@ -813,8 +813,20 @@ body.dark-mode .car-meta {
 }
 
 .car-rating {
-    margin: 10px 0;
-    color: var(--warning);
+    font-size: 18px;
+    color: #f59e0b;
+    margin: 8px 0;
+}
+.car-rating .rating-value {
+    color: #333;
+    font-size: 14px;
+    font-weight: 600;
+    margin-left: 6px;
+}
+.car-rating .rating-count {
+    color: #888;
+    font-size: 13px;
+    margin-left: 6px;
 }
 
 .car-description {

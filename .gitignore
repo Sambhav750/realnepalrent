@@ -1,1 +1,6 @@
-*.dmg
+/vendor/
+/config/stripe.php
+/assets/uploads/licenses/*
+/test_stripe.php
+/compser-setup.php
+*.phar

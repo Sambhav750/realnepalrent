@@ -8,33 +8,58 @@ if (!isset($_SESSION['AdminID'])) {
 
 include '../config/db_connect.php';
 
+// Mark balance paid (cash collected at pickup)
+if (isset($_GET['cash_balance']) && is_numeric($_GET['cash_balance'])) {
+    $bookingID = intval($_GET['cash_balance']);
+
+    // Get car ID and total for this booking
+    $booking_row = $conn->query("SELECT CarID, Total_Price FROM bookings
+                                 WHERE BookingID = $bookingID")->fetch_assoc();
+    $car_id = $booking_row['CarID'];
+    $total  = $booking_row['Total_Price'];
+
+    $paid = $conn->query("SELECT IFNULL(SUM(Amount),0) FROM payments
+                          WHERE BookingID = $bookingID AND Payment_Status = 'Paid'")->fetch_row()[0];
+    $balance = $total - $paid;
+
+    if ($balance > 0) {
+        $conn->query("INSERT INTO payments (BookingID, Amount, Payment_Type, Payment_Method, Payment_Status)
+                      VALUES ($bookingID, $balance, 'Final', 'Cash', 'Paid')");
+        $conn->query("UPDATE bookings SET Booking_Status = 'Completed' WHERE BookingID = $bookingID");
+        $conn->query("UPDATE cars SET Availability_Status = 'Available' WHERE CarID = $car_id");
+    }
+
+    header("Location: bookings.php?msg=Cash balance recorded");
+    exit();
+}
+
 // Handle status update
 if (isset($_POST['update_status'])) {
     $booking_id = $_POST['booking_id'];
     $new_status = $_POST['new_status'];
-    
+
     // Get old status for update history
     $old_sql = "SELECT Booking_Status FROM bookings WHERE BookingID = $booking_id";
     $old_result = $conn->query($old_sql);
     $old_status = $old_result->fetch_assoc()['Booking_Status'];
 
-     // Update booking status
+    // Update booking status
     $sql = "UPDATE bookings SET Booking_Status = '$new_status' WHERE BookingID = $booking_id";
-    
+
     if ($conn->query($sql) === TRUE) {
         // Log the update in booking_updates table
-        $update_sql = "INSERT INTO booking_updates (BookingID, Updated_By, Update_Type, Old_Value, New_Value, Reason) 
+        $update_sql = "INSERT INTO booking_updates (BookingID, Updated_By, Update_Type, Old_Value, New_Value, Reason)
                        VALUES ('$booking_id', 'Admin', 'Status_Change', '$old_status', '$new_status', 'Status updated by admin')";
         $conn->query($update_sql);
 
-     // If booking is confirmed, update car availability
+        // If booking is confirmed, update car availability
         if ($new_status == 'Confirmed') {
             $car_sql = "SELECT CarID FROM bookings WHERE BookingID = $booking_id";
             $car_result = $conn->query($car_sql);
             $car_id = $car_result->fetch_assoc()['CarID'];
             $conn->query("UPDATE cars SET Availability_Status = 'Booked' WHERE CarID = $car_id");
         }
-        
+
         // If booking is cancelled, make car available again
         if ($new_status == 'Cancelled') {
             $car_sql = "SELECT CarID FROM bookings WHERE BookingID = $booking_id";
@@ -43,48 +68,44 @@ if (isset($_POST['update_status'])) {
             $conn->query("UPDATE cars SET Availability_Status = 'Available' WHERE CarID = $car_id");
         }
 
-         // If booking is completed, make car available again and record final payment
+        // If booking is completed, make car available again and record final payment
         if ($new_status == 'Completed') {
             $car_sql = "SELECT CarID FROM bookings WHERE BookingID = $booking_id";
             $car_result = $conn->query($car_sql);
             $car_id = $car_result->fetch_assoc()['CarID'];
             $conn->query("UPDATE cars SET Availability_Status = 'Available' WHERE CarID = $car_id");
-            
+
             // Get total amount for this booking
-            $total_sql = "SELECT Total_Price FROM bookings WHERE BookingID = $booking_id";
-            $total_result = $conn->query($total_sql);
-            $total = $total_result->fetch_assoc()['Total_Price'];
-            
-            // Calculate advance (20%) and final (80%)
-            $advance = $total * 0.2;
-            $final = $total - $advance;
-            
-            // Check if final payment already exists
-            $check_pay = "SELECT * FROM payments WHERE BookingID = $booking_id AND Payment_Type = 'Final'";
-            $check_result = $conn->query($check_pay);
-            
-            if ($check_result->num_rows == 0) {
-                $pay_sql = "INSERT INTO payments (BookingID, Amount, Payment_Type, Payment_Method, Payment_Status) 
-                            VALUES ('$booking_id', '$final', 'Final', 'Cash', 'Paid')";
-                $conn->query($pay_sql);
+            $total = $conn->query("SELECT Total_Price FROM bookings WHERE BookingID = $booking_id")
+                           ->fetch_assoc()['Total_Price'];
+
+            // Calculate remaining balance from actual payments
+            $paid = $conn->query("SELECT IFNULL(SUM(Amount),0) FROM payments
+                                  WHERE BookingID = $booking_id AND Payment_Status = 'Paid'")->fetch_row()[0];
+            $balance = $total - $paid;
+
+            if ($balance > 0) {
+                $conn->query("INSERT INTO payments (BookingID, Amount, Payment_Type, Payment_Method, Payment_Status)
+                              VALUES ('$booking_id', '$balance', 'Final', 'Cash', 'Paid')");
             }
         }
-        
+
         header("Location: bookings.php?msg=Booking status updated successfully");
         exit();
     } else {
         $error = "Error updating status: " . $conn->error;
     }
 }
+
 // Get filter values
 $status_filter = isset($_GET['status']) ? $_GET['status'] : '';
 $search = isset($_GET['search']) ? $_GET['search'] : '';
 
 // Build query
-$sql = "SELECT b.*, c.Brand, c.Model, cust.C_Name, cust.C_Email, cust.C_Phone 
-        FROM bookings b 
-        JOIN cars c ON b.CarID = c.CarID 
-        JOIN customers cust ON b.CustomerID = cust.CustomerID 
+$sql = "SELECT b.*, c.Brand, c.Model, cust.C_Name, cust.C_Email, cust.C_Phone
+        FROM bookings b
+        JOIN cars c ON b.CarID = c.CarID
+        JOIN customers cust ON b.CustomerID = cust.CustomerID
         WHERE 1=1";
 
 if (!empty($status_filter)) {
@@ -106,7 +127,6 @@ $completed_count = $conn->query("SELECT COUNT(*) FROM bookings WHERE Booking_Sta
 $cancelled_count = $conn->query("SELECT COUNT(*) FROM bookings WHERE Booking_Status = 'Cancelled'")->fetch_row()[0];
 ?>
 
-        
 <!DOCTYPE html>
 <html>
 <head>
@@ -323,6 +343,13 @@ $cancelled_count = $conn->query("SELECT COUNT(*) FROM bookings WHERE Booking_Sta
         .btn-info:hover {
             background: #138496;
         }
+        .btn-cash {
+            background: #22c55e;
+            color: white;
+        }
+        .btn-cash:hover {
+            background: #16a34a;
+        }
         .no-data {
             text-align: center;
             color: #888;
@@ -396,7 +423,7 @@ $cancelled_count = $conn->query("SELECT COUNT(*) FROM bookings WHERE Booking_Sta
                 <a href="bookings.php?status=Confirmed" class="<?php echo $status_filter == 'Confirmed' ? 'active' : ''; ?>">Confirmed (<?php echo $confirmed_count; ?>)</a>
                 <a href="bookings.php?status=Completed" class="<?php echo $status_filter == 'Completed' ? 'active' : ''; ?>">Completed (<?php echo $completed_count; ?>)</a>
                 <a href="bookings.php?status=Cancelled" class="<?php echo $status_filter == 'Cancelled' ? 'active' : ''; ?>">Cancelled (<?php echo $cancelled_count; ?>)</a>
-                
+
                 <div class="search-bar">
                     <form method="GET" action="">
                         <?php if (!empty($status_filter)): ?>
@@ -426,6 +453,13 @@ $cancelled_count = $conn->query("SELECT COUNT(*) FROM bookings WHERE Booking_Sta
                         </thead>
                         <tbody>
                             <?php while ($booking = $bookings->fetch_assoc()): ?>
+                                <?php
+                                // Compute balance for this booking
+                                $bid = intval($booking['BookingID']);
+                                $paid = $conn->query("SELECT IFNULL(SUM(Amount),0) FROM payments
+                                                      WHERE BookingID = $bid AND Payment_Status = 'Paid'")->fetch_row()[0];
+                                $balance = $booking['Total_Price'] - $paid;
+                                ?>
                                 <tr>
                                     <td>#<?php echo $booking['BookingID']; ?></td>
                                     <td>
@@ -453,6 +487,14 @@ $cancelled_count = $conn->query("SELECT COUNT(*) FROM bookings WHERE Booking_Sta
                                             <button type="submit" name="update_status" class="btn-small btn-primary">Update</button>
                                         </form>
                                         <a href="../invoice.php?id=<?php echo $booking['BookingID']; ?>" target="_blank" class="btn-small btn-info">Invoice</a>
+                                        <?php if ($booking['Booking_Status'] === 'Confirmed' && $balance > 0): ?>
+                                            <a href="bookings.php?cash_balance=<?php echo $bid; ?>"
+                                               class="btn-small btn-cash"
+                                               style="margin-top:4px;"
+                                               onclick="return confirm('Collect NPR <?php echo number_format($balance); ?> cash from customer?')">
+                                               Mark Balance Paid (NPR <?php echo number_format($balance); ?>)
+                                            </a>
+                                        <?php endif; ?>
                                     </td>
                                 </tr>
                             <?php endwhile; ?>

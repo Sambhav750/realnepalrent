@@ -13,13 +13,19 @@ $available_cars = $conn->query("SELECT COUNT(*) FROM cars WHERE Availability_Sta
 $total_bookings = $conn->query("SELECT COUNT(*) FROM bookings")->fetch_row()[0];
 $pending_bookings = $conn->query("SELECT COUNT(*) FROM bookings WHERE Booking_Status = 'Pending'")->fetch_row()[0];
 $total_customers = $conn->query("SELECT COUNT(*) FROM customers")->fetch_row()[0];
-$total_revenue = $conn->query("SELECT SUM(Total_Price) FROM bookings WHERE Booking_Status = 'Completed'")->fetch_row()[0];
-$total_revenue = $total_revenue ?: 0;
 
-$recent_sql = "SELECT b.*, c.Brand, c.Model, cust.C_Name 
-               FROM bookings b 
-               JOIN cars c ON b.CarID = c.CarID 
-               JOIN customers cust ON b.CustomerID = cust.CustomerID 
+// Total collected = sum of all paid payments (advance + cash balance)
+$total_revenue = $conn->query("
+    SELECT IFNULL(SUM(p.Amount), 0)
+    FROM payments p
+    JOIN bookings b ON p.BookingID = b.BookingID
+    WHERE p.Payment_Status = 'Paid'
+")->fetch_row()[0];
+
+$recent_sql = "SELECT b.*, c.Brand, c.Model, cust.C_Name
+               FROM bookings b
+               JOIN cars c ON b.CarID = c.CarID
+               JOIN customers cust ON b.CustomerID = cust.CustomerID
                ORDER BY b.Booking_Date DESC LIMIT 10";
 $recent_bookings = $conn->query($recent_sql);
 ?>
@@ -51,7 +57,7 @@ $recent_bookings = $conn->query($recent_sql);
             top: 0;
             bottom: 0;
             overflow-y: auto;
-            
+
         }
         .sidebar .logo {
             text-align: center;
@@ -59,8 +65,8 @@ $recent_bookings = $conn->query($recent_sql);
             border-bottom: 1px solid #333;
             margin-bottom: 20px;
             display: grid;
-           
-            
+
+
         }
         .sidebar .logo h2 {
             color: var(--aprimary);
@@ -83,11 +89,11 @@ $recent_bookings = $conn->query($recent_sql);
         }
         .sidebar ul li:hover {
             background: #2a2a4e;
-            border-left-color: var(--primary);;
+            border-left-color: var(--aprimary);
         }
         .sidebar ul li.active {
             background: #2a2a4e;
-            border-left-color: var(--primary);;
+            border-left-color: var(--aprimary);
         }
         .sidebar ul li a {
             color: #ccc;
@@ -109,7 +115,7 @@ $recent_bookings = $conn->query($recent_sql);
             padding-top: 15px;
         }
         .sidebar .logout-link a {
-            color: var(--primary);;
+            color: #ef4444;
         }
         .main-content {
             margin-left: 250px;
@@ -153,10 +159,10 @@ $recent_bookings = $conn->query($recent_sql);
             font-size: 14px;
             margin-top: 5px;
         }
-        .stat-card.pending .number { 
+        .stat-card.pending .number {
             color: var(--aprimary); }
 
-        .stat-card.revenue .number { 
+        .stat-card.revenue .number {
             color: var(--aprimary); }
 
         .table-container {
@@ -195,20 +201,20 @@ $recent_bookings = $conn->query($recent_sql);
             font-size: 12px;
             font-weight: 600;
         }
-        .status-pending { 
-            background: #fef3c7; 
+        .status-pending {
+            background: #fef3c7;
             color: #92400e; }
 
-        .status-confirmed { 
-            background: #dbeafe; 
+        .status-confirmed {
+            background: #dbeafe;
             color: #1e40af; }
 
-        .status-completed { 
-            background: #dcfce7; 
+        .status-completed {
+            background: #dcfce7;
             color: #166534; }
 
-        .status-cancelled { 
-            background: #fee2e2; 
+        .status-cancelled {
+            background: #fee2e2;
             color: #991b1b; }
 
         .btn-small {
@@ -220,14 +226,12 @@ $recent_bookings = $conn->query($recent_sql);
             text-decoration: none;
             display: inline-block;
         }
-        .btn-primary { 
-            background: var(--aprimary); 
+        .btn-primary {
+            background: var(--aprimary);
             color: white; }
-        .btn-primary:hover { 
+        .btn-primary:hover {
             background: var(--aprimary); }
 
-        
-        
     </style>
 </head>
 <body>
@@ -274,7 +278,7 @@ $recent_bookings = $conn->query($recent_sql);
                 </div>
                 <div class="stat-card revenue">
                     <div class="number">NPR <?php echo number_format($total_revenue); ?></div>
-                    <div class="label">Total Revenue</div>
+                    <div class="label">Total Collected</div>
                 </div>
                 <div class="stat-card">
                     <div class="number"><?php echo $total_bookings; ?></div>

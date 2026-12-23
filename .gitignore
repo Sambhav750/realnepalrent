@@ -4,3 +4,5 @@
 /test_stripe.php
 /compser-setup.php
 *.phar
+/config/stripe.php
+!/config/stripe.example.php

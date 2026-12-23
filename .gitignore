@@ -1,8 +1,24 @@
+# Composer dependencies
 /vendor/
-/config/stripe.php
-/assets/uploads/licenses/*
-/test_stripe.php
-/compser-setup.php
-*.phar
+
+# Stripe secret configuration
 /config/stripe.php
 !/config/stripe.example.php
+
+# Uploaded user licenses
+/assets/uploads/licenses/*
+!/assets/uploads/licenses/.gitkeep
+
+# Temp/test files
+/test_stripe.php
+/composer-setup.php
+*.phar
+.env
+
+# OS / Editor files
+.DS_Store
+._*
+Thumbs.db
+*.log
+.idea/
+.vscode/
